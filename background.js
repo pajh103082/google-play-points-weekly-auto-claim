@@ -381,11 +381,17 @@ async function perksPage(doClaim) {
   const GOT = /你已獲得|已獲得\s*\d+|You (got|won|earned)|\+\s*\d+\s*(點|Play|points)/i;
   const REVEAL = /查看獎勵內容|按一下即可|最多可獲得|Tap to|see (your )?(prize|reward)|reveal|Up to \d+/i;
 
+  // v1.2.5：對話框剛出現時是空的（只有「關閉對話方塊」），要等內容長出來才能點禮物；分頁在背景時
+  // 動畫靠 raf_shim.js 用計時器頂替，Chrome 對背景分頁的計時器最快約 1 秒一次，所以等久一點。
+  const bg = document.hidden ? '（背景分頁）' : '';
   clickTarget(w.btn).click();
-  let dlg = await waitDialog(null, 8000);
+  let dlg = await waitDialog((t) => REVEAL.test(t) || GOT.test(t) || APP_ONLY.test(t), 20000);
   let result = '';
-  if (!dlg) return { status: 'clicked', email, info, result: '點了卡片，但沒有跳出對話框' };
+  if (!dlg) return { status: 'clicked', email, info, result: '點了卡片，但沒有跳出對話框' + bg };
   let txt = clean(dlg.innerText);
+  if (!(REVEAL.test(txt) || GOT.test(txt) || APP_ONLY.test(txt))) {
+    return { status: 'clicked', email, info, result: '對話框一直是空的，沒出現禮物' + bg };
+  }
   if (APP_ONLY.test(txt)) return { status: 'app_only', email, info: '網頁要求改用 Android 的 Play 商店 App 領取' };
   if (!GOT.test(txt)) {
     // 第 2 步：點禮物開獎（找文字像「按一下即可查看獎勵內容」的可點元素；找不到就點對話框裡第一個不是關閉鈕的按鈕）
@@ -393,12 +399,14 @@ async function perksPage(doClaim) {
     const gift = ctrls.find((x) => REVEAL.test(clean(x.textContent))) || ctrls.find((x) => clean(x.textContent));
     if (gift) {
       gift.click();
-      dlg = await waitDialog((t) => GOT.test(t) || APP_ONLY.test(t), 10000) || dlg;
+      dlg = await waitDialog((t) => GOT.test(t) || APP_ONLY.test(t), 30000) || dlg;
       txt = clean(dlg.innerText);
       if (APP_ONLY.test(txt)) return { status: 'app_only', email, info: '網頁要求改用 Android 的 Play 商店 App 領取' };
+      // 開獎動畫沒播完就先不要關對話框（關掉可能會中斷領取），交給重新整理後確認、下次再試
+      if (!GOT.test(txt)) return { status: 'clicked', email, info, result: '點了禮物，但開獎動畫沒有播完' + bg };
     }
   }
-  result = txt.replace(/^關閉對話方塊\s*|^Close dialog\s*/i, '').slice(0, 120);
+  result = txt.replace(/^關閉對話方塊\s*|^Close dialog\s*/i, '').slice(0, 120) + bg;
   // 第 3 步：關掉對話框
   const closeBtn = dlg.querySelector('[aria-label="關閉對話方塊"],[aria-label="Close dialog"],[aria-label*="關閉"],[aria-label*="Close"]');
   if (closeBtn) closeBtn.click();
